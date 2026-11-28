@@ -1,13 +1,27 @@
-import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 import { sendSuccess } from '../utils/apiResponse.js';
-import { generateTitle } from '../services/ai/ai-title.service.js';
+import { generateTitle } from '../services/ai/ai-tittle.service.js';
 import { createConversation, findConversationByIdAndUser, findConversationsByUser } from '../DAO/conversation.dao.js';
 import { findMessagesByConversation, createMessage } from '../DAO/message.dao.js';
 import model from "../services/ai/main.service.js";
 import { HumanMessage, AIMessage, SystemMessage } from 'langchain';
+import { MCPAdapter } from "@langchain/mcp-adapters";
+import { createAgent, AIMessageChunk } from "langchain";
+import { env } from "../config/env.js";
+import { getUserContext, setUserContext } from "../services/ai/memory.tool.js"
 
 
+
+
+const adapter = new MCPAdapter({
+    servers: {
+        tavily: {
+            url: env.TAVILY_URL
+        }
+    }
+});
+
+const tools = await adapter.listTools();
 
 
 /**
@@ -55,10 +69,27 @@ export async function handleMessage(req, res, next) {
         conversation: conversation._id
     })
 
+    const agent = createAgent({
+        model,
+        tools: [ setUserContext, getUserContext, ...tools ],
+    })
 
 
-
-    const stream = await model.stream(messages);
+    const stream = await agent.stream(
+        {
+            messages: [
+                new SystemMessage(`
+            - Your name is downbot.
+            - Current Date:- ${new Date().toISOString()}
+            `),
+                ...messages
+            ]
+        }, {
+        streamMode: "messages",
+        configurable: {
+            userId: user.id
+        }
+    });
 
 
     // ––––––––––––––––––––– set headers for SSE ––––––––––––––––––––––
@@ -73,21 +104,30 @@ export async function handleMessage(req, res, next) {
     })}\n\n`);
 
     let aiChunk = null;
-    for await (const chunk of stream) {
-        if (aiChunk == null) {
-            aiChunk = chunk;
-        } else {
-            aiChunk = aiChunk.concat(chunk);
+    for await (const [ chunk ] of stream) {
+
+        if (chunk instanceof AIMessageChunk) {
+            if (aiChunk == null) {
+                aiChunk = chunk;
+            } else {
+                aiChunk = aiChunk.concat(chunk);
+            }
+            res.write(`data: ${JSON.stringify({ chunk: chunk.content })}\n\n`);
         }
 
-        res.write(`data: ${JSON.stringify({ chunk: chunk.content })}\n\n`);
     }
 
     // ––––––––––––––––––––– end of SSE –––––––––––––––––––––
     res.end();
 
+    await createMessage({
+        role: "assistant",
+        content: aiChunk.content,
+        conversation: conversation._id
+    });
 
 }
+
 
 /**
  * @GET
@@ -97,7 +137,7 @@ export async function handleMessage(req, res, next) {
 export async function getAllConversations(req, res) {
     const user = req.user;
     const conversations = await findConversationsByUser(user.id);
-    return sendSuccess(res, 200, 'Conversations fetch successfully', { conversations });
+    return sendSuccess(res, 200, 'Conversations fetched successfully', { conversations });
 }
 
 
