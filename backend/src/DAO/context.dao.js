@@ -23,5 +23,5 @@ export async function upsertContext(context, userId) {
  * @returns {Promise<Context>}
  */
 export async function getContextByUserId(userId) {
-    return await Context.findOne({ user });
+    return await Context.findOne({ user: userId });
 }
