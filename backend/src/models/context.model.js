@@ -15,5 +15,5 @@ const contextSchema = new mongoose.Schema({
     timestamps: true
 });
 
-const Context = mongoose.model("concept", contextSchema);
+const Context = mongoose.model("context", contextSchema);
 export default Context;
